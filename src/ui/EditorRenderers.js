@@ -970,7 +970,7 @@ function renderResetAfterOptions(
     ${renderTextField({
       label: "Start card",
       value: resetTargetCard.toString(),
-      type: isTemplate ? "text" : "number",
+      type: isTemplate ? "text" : "text",
       min: isTemplate ? undefined : "1",
       max: isTemplate ? undefined : Math.max(1, cards.length).toString(),
       disabled: cards.length === 0,
@@ -983,7 +983,7 @@ function renderResetAfterOptions(
         ? html`Template: <code>${resetTargetCard}</code>`
         : cards.length === 0
           ? "Add cards first to set a start card."
-          : `Card to show on load (1-${cards.length})`}
+          : `Card number (1-${cards.length}) or sync name`}
     </div>
 
     <!-- Reset after timeout option -->
@@ -1170,6 +1170,8 @@ export function renderCardsSection(
   moveNestedCard,
   editNestedCard,
   removeNestedCard,
+  stateEntity,
+  handleSyncNameChange,
 ) {
   return html`
     <div class="section cards-section">
@@ -1197,6 +1199,8 @@ export function renderCardsSection(
                 moveNestedCard,
                 editNestedCard,
                 removeNestedCard,
+                stateEntity,
+                handleSyncNameChange,
               ),
             )}
       </div>
@@ -1237,6 +1241,8 @@ function renderCardRow(
   moveNestedCard,
   editNestedCard,
   removeNestedCard,
+  stateEntity,
+  handleSyncNameChange,
 ) {
   const descriptor = getCardDescriptor(card);
   const hasNested = hasNestedCards(card);
@@ -1245,6 +1251,7 @@ function renderCardRow(
   const isCurrentlyVisible = hass
     ? evaluateVisibilityConditions(card.visibility, hass)
     : true;
+  const showSyncName = !!stateEntity;
 
   return html`
     <div
@@ -1260,10 +1267,28 @@ function renderCardRow(
         ${hasVisibility && isCurrentlyVisible
           ? html`<span class="visibility-badge">Conditional</span>`
           : ""}
+        ${descriptor.syncName
+          ? html`<span class="sync-name-badge" title="Sync: ${descriptor.syncName}">${descriptor.syncName}</span>`
+          : ""}
         ${descriptor.name
           ? html`<span class="card-name">(${descriptor.name})</span>`
           : ""}
       </div>
+      ${showSyncName
+        ? html`
+            <div class="sync-name-field">
+              <input
+                type="text"
+                class="sync-name-input"
+                .value=${card.sync_name || ""}
+                placeholder="sync name"
+                title="Synchronization name for state entity mapping"
+                @change=${(ev) => handleSyncNameChange(index, ev)}
+                @click=${(ev) => ev.stopPropagation()}
+              />
+            </div>
+          `
+        : ""}
       <div class="card-actions">
         ${hasVisibility && !isCurrentlyVisible
           ? html`<ha-icon class="hidden-icon" icon="mdi:eye-off"></ha-icon>`

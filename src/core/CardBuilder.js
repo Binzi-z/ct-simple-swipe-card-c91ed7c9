@@ -2100,6 +2100,19 @@ export class CardBuilder {
     const entityValue = entity.state;
     let targetIndex = null;
 
+    // Helper: find visible index by sync_name
+    const findByName = (name) => {
+      if (!name || !this.card._config?.cards) return -1;
+      for (let i = 0; i < this.card.visibleCardIndices.length; i++) {
+        const origIdx = this.card.visibleCardIndices[i];
+        const card = this.card._config.cards[origIdx];
+        if (card && card.sync_name && card.sync_name.trim() === name) {
+          return i;
+        }
+      }
+      return -1;
+    };
+
     if (stateEntity.startsWith("input_select.")) {
       if (
         !entity.attributes.options ||
@@ -2108,21 +2121,46 @@ export class CardBuilder {
         return this.card.currentIndex;
       }
 
-      const options = entity.attributes.options;
-      const optionIndex = options.indexOf(entityValue);
+      // Name-first: search by sync_name
+      const nameIdx = findByName(entityValue);
+      if (nameIdx >= 0) {
+        targetIndex = nameIdx;
+        logDebug(
+          "STATE",
+          `State sync initial index (name-based): ${targetIndex} from entity state: ${entityValue}`,
+        );
+      } else {
+        // Fallback: positional
+        const options = entity.attributes.options;
+        const optionIndex = options.indexOf(entityValue);
 
-      if (
-        optionIndex !== -1 &&
-        optionIndex < this.card.visibleCardIndices.length
-      ) {
-        targetIndex = optionIndex;
+        if (
+          optionIndex !== -1 &&
+          optionIndex < this.card.visibleCardIndices.length
+        ) {
+          targetIndex = optionIndex;
+        }
       }
     } else if (stateEntity.startsWith("input_number.")) {
-      const numValue = parseInt(entityValue);
-      if (!isNaN(numValue)) {
-        const cardIndex = numValue - 1; // Convert from 1-based to 0-based
-        if (cardIndex >= 0 && cardIndex < this.card.visibleCardIndices.length) {
-          targetIndex = cardIndex;
+      // Name-first: try matching sync_name to the entity value string
+      const nameIdx = findByName(String(entityValue));
+      if (nameIdx >= 0) {
+        targetIndex = nameIdx;
+        logDebug(
+          "STATE",
+          `State sync initial index (name-based): ${targetIndex} from entity state: ${entityValue}`,
+        );
+      } else {
+        // Fallback: positional
+        const numValue = parseInt(entityValue);
+        if (!isNaN(numValue)) {
+          const cardIndex = numValue - 1; // Convert from 1-based to 0-based
+          if (
+            cardIndex >= 0 &&
+            cardIndex < this.card.visibleCardIndices.length
+          ) {
+            targetIndex = cardIndex;
+          }
         }
       }
     }

@@ -20,7 +20,12 @@ export class EditorCardManagement {
    */
   getCardDescriptor(cardConfig) {
     if (!cardConfig?.type)
-      return { typeName: "Unknown", name: "", isPictureElements: false };
+      return {
+        typeName: "Unknown",
+        name: "",
+        syncName: "",
+        isPictureElements: false,
+      };
     const type = cardConfig.type.startsWith("custom:")
       ? cardConfig.type.substring(7)
       : cardConfig.type;
@@ -29,8 +34,9 @@ export class EditorCardManagement {
       .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
       .join(" ");
     const name = cardConfig.title || cardConfig.name || "";
+    const syncName = cardConfig.sync_name || "";
     const isPictureElements = type === "picture-elements";
-    return { typeName, name, isPictureElements };
+    return { typeName, name, syncName, isPictureElements };
   }
 
   /**

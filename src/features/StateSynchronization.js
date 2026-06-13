@@ -84,12 +84,49 @@ export class StateSynchronization {
   }
 
   /**
+   * Gets the sync_name for a card at a given original config index
+   * @param {number} originalIndex - The original config index of the card
+   * @returns {string|null} The sync_name or null if not set
+   * @private
+   */
+  _getCardSyncName(originalIndex) {
+    const cards = this.card._config?.cards;
+    if (!cards || originalIndex < 0 || originalIndex >= cards.length) return null;
+    const syncName = cards[originalIndex].sync_name;
+    return typeof syncName === "string" && syncName.trim() !== ""
+      ? syncName.trim()
+      : null;
+  }
+
+  /**
+   * Finds the visible index of a card whose sync_name matches the given name
+   * @param {string} name - The sync_name to search for
+   * @returns {number} The visible index (0-based) or -1 if not found
+   * @private
+   */
+  _findVisibleIndexBySyncName(name) {
+    if (!name || !this.card.visibleCardIndices) return -1;
+    for (let i = 0; i < this.card.visibleCardIndices.length; i++) {
+      const originalIndex = this.card.visibleCardIndices[i];
+      if (this._getCardSyncName(originalIndex) === name) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * Called when the card navigates to a new slide
    * Updates the entity state to match the card position
    * @param {number} visibleIndex - The visible card index (0-based)
    */
   onCardNavigate(visibleIndex) {
-    if (!this._stateEntity || !this.card._hass || this._updatingFromCard) {
+    if (
+      !this._stateEntity ||
+      !this.card._hass ||
+      this._updatingFromCard ||
+      this.card.building
+    ) {
       return;
     }
 
@@ -275,6 +312,18 @@ export class StateSynchronization {
       if (!entity || !entity.attributes.options) return null;
 
       const options = entity.attributes.options;
+
+      // Name-first: try to find a visible card whose sync_name matches the option
+      const nameMatchIndex = this._findVisibleIndexBySyncName(entityValue);
+      if (nameMatchIndex >= 0) {
+        logDebug(
+          "STATE",
+          `Name-based match: option "${entityValue}" → visible index ${nameMatchIndex}`,
+        );
+        return nameMatchIndex;
+      }
+
+      // Fallback: positional mapping
       const optionIndex = options.indexOf(entityValue);
 
       if (optionIndex === -1) {
@@ -297,6 +346,19 @@ export class StateSynchronization {
 
       return optionIndex;
     } else if (this._entityType === "input_number") {
+      // Name-first: try to find a visible card whose sync_name matches the number string
+      const nameMatchIndex = this._findVisibleIndexBySyncName(
+        String(entityValue),
+      );
+      if (nameMatchIndex >= 0) {
+        logDebug(
+          "STATE",
+          `Name-based match: number "${entityValue}" → visible index ${nameMatchIndex}`,
+        );
+        return nameMatchIndex;
+      }
+
+      // Fallback: positional mapping
       const numValue = parseInt(entityValue);
       if (isNaN(numValue)) return null;
 
@@ -332,13 +394,26 @@ export class StateSynchronization {
       return null;
     }
 
+    // Get the original card index for this visible position
+    const originalIndex = this.card.visibleCardIndices[visibleIndex];
+    const syncName = this._getCardSyncName(originalIndex);
+
     if (this._entityType === "input_select") {
       const entity = this.card._hass.states[this._stateEntity];
       if (!entity || !entity.attributes.options) return null;
 
       const options = entity.attributes.options;
 
-      // Check if we have enough options
+      // Name-first: if the card has a sync_name that exists in options, use it
+      if (syncName && options.includes(syncName)) {
+        logDebug(
+          "STATE",
+          `Name-based reverse: visible index ${visibleIndex} → option "${syncName}"`,
+        );
+        return syncName;
+      }
+
+      // Fallback: positional mapping
       if (visibleIndex >= options.length) {
         logDebug(
           "STATE",
@@ -349,7 +424,19 @@ export class StateSynchronization {
 
       return options[visibleIndex];
     } else if (this._entityType === "input_number") {
-      // Convert from 0-based to 1-based index
+      // Name-first: if the card has a sync_name that is a valid number, use it
+      if (syncName) {
+        const numSync = parseInt(syncName);
+        if (!isNaN(numSync) && numSync > 0) {
+          logDebug(
+            "STATE",
+            `Name-based reverse: visible index ${visibleIndex} → number ${numSync}`,
+          );
+          return numSync;
+        }
+      }
+
+      // Fallback: convert from 0-based to 1-based index
       return visibleIndex + 1;
     }
 

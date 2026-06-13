@@ -211,6 +211,37 @@ export class SimpleSwipeCardEditor extends LitElement {
   }
 
   /**
+   * Handles sync_name changes for a specific card
+   * @param {number} index - The index of the card in config.cards
+   * @param {Event} ev - The change event from the input
+   * @private
+   */
+  _handleSyncNameChange(index, ev) {
+    if (!this._config?.cards || index < 0 || index >= this._config.cards.length)
+      return;
+
+    const value =
+      ev.detail && "value" in ev.detail
+        ? ev.detail.value
+        : ev.target.value || "";
+    const trimmed = value.trim();
+
+    const updatedCards = [...this._config.cards];
+    if (trimmed === "") {
+      // Remove the property when empty
+      const cardCopy = { ...updatedCards[index] };
+      delete cardCopy.sync_name;
+      updatedCards[index] = cardCopy;
+    } else {
+      updatedCards[index] = { ...updatedCards[index], sync_name: trimmed };
+    }
+
+    this._config = { ...this._config, cards: updatedCards };
+    this.configManager.fireConfigChanged();
+    this.requestUpdate();
+  }
+
+  /**
    * Safely adds a card to the configuration without triggering editor replacement
    * @param {Object} cardConfig - Card configuration to add
    * @private
@@ -301,6 +332,8 @@ export class SimpleSwipeCardEditor extends LitElement {
             this._moveNestedCard.bind(this),
             this._editNestedCard.bind(this),
             this._removeNestedCard.bind(this),
+            this._config.state_entity || "",
+            this._handleSyncNameChange.bind(this),
           )}
           ${renderCardPicker(
             this.hass,

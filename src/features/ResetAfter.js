@@ -189,46 +189,84 @@ export class ResetAfter {
       1,
     );
 
-    // Determine target card index (convert from 1-based YAML to 0-based internal)
-    let targetIndex = (parseInt(evaluatedTargetCard) || 1) - 1;
-
     logDebug(
       "RESET",
-      `Reset target card: configured=${this.card._config.reset_target_card}, evaluated=${evaluatedTargetCard}, index=${targetIndex}`,
+      `Reset target card: configured=${this.card._config.reset_target_card}, evaluated=${evaluatedTargetCard}`,
     );
 
-    // Convert from original card index to visible card index
-    const targetOriginalIndex = targetIndex;
-    const targetVisibleIndex =
-      this.card.visibleCardIndices.indexOf(targetOriginalIndex);
+    let targetIndex = null;
 
-    if (targetVisibleIndex !== -1) {
-      targetIndex = targetVisibleIndex;
-      logDebug(
-        "RESET",
-        `Target card ${evaluatedTargetCard} is visible at position ${targetIndex}`,
-      );
-    } else {
-      // Target card is not visible, find the closest visible card
-      // Look for the next visible card after the target
-      let closestVisibleIndex = 0;
-      for (let i = 0; i < this.card.visibleCardIndices.length; i++) {
-        if (this.card.visibleCardIndices[i] >= targetOriginalIndex) {
-          closestVisibleIndex = i;
+    // Name-first: try to find a card whose sync_name matches the target value
+    const targetStr = String(evaluatedTargetCard).trim();
+    const cards = this.card._config?.cards;
+    if (cards) {
+      for (let origIdx = 0; origIdx < cards.length; origIdx++) {
+        const card = cards[origIdx];
+        if (card && card.sync_name && card.sync_name.trim() === targetStr) {
+          // Found a card with matching sync_name
+          const visiblePos =
+            this.card.visibleCardIndices.indexOf(origIdx);
+          if (visiblePos !== -1) {
+            targetIndex = visiblePos;
+            logDebug(
+              "RESET",
+              `Name-based reset: found card "${targetStr}" at visible position ${targetIndex}`,
+            );
+          } else {
+            // Card with matching name is not visible — skip reset entirely
+            logDebug(
+              "RESET",
+              `Name-based reset: card "${targetStr}" is not visible, skipping reset`,
+            );
+            return;
+          }
           break;
         }
       }
-      targetIndex = closestVisibleIndex;
-      logDebug(
-        "RESET",
-        `Target card ${evaluatedTargetCard} not visible, using closest visible card at position ${targetIndex}`,
-      );
     }
 
-    // Ensure target is within visible cards range
-    if (targetIndex >= totalVisibleCards) {
-      targetIndex = 0; // Default to first visible card
-      logDebug("RESET", `Target index out of range, using first visible card`);
+    // Fallback: treat as 1-based numeric index
+    if (targetIndex === null) {
+      const numericIndex = (parseInt(evaluatedTargetCard) || 1) - 1;
+
+      logDebug(
+        "RESET",
+        `Numeric reset target index: ${numericIndex}`,
+      );
+
+      // Convert from original card index to visible card index
+      const targetOriginalIndex = numericIndex;
+      const targetVisibleIndex =
+        this.card.visibleCardIndices.indexOf(targetOriginalIndex);
+
+      if (targetVisibleIndex !== -1) {
+        targetIndex = targetVisibleIndex;
+        logDebug(
+          "RESET",
+          `Target card ${evaluatedTargetCard} is visible at position ${targetIndex}`,
+        );
+      } else {
+        // Target card is not visible, find the closest visible card
+        // Look for the next visible card after the target
+        let closestVisibleIndex = 0;
+        for (let i = 0; i < this.card.visibleCardIndices.length; i++) {
+          if (this.card.visibleCardIndices[i] >= targetOriginalIndex) {
+            closestVisibleIndex = i;
+            break;
+          }
+        }
+        targetIndex = closestVisibleIndex;
+        logDebug(
+          "RESET",
+          `Target card ${evaluatedTargetCard} not visible, using closest visible card at position ${targetIndex}`,
+        );
+      }
+
+      // Ensure target is within visible cards range
+      if (targetIndex >= totalVisibleCards) {
+        targetIndex = 0; // Default to first visible card
+        logDebug("RESET", `Target index out of range, using first visible card`);
+      }
     }
 
     // Only reset if we're not already at the target

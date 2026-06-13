@@ -211,11 +211,18 @@ export class EditorConfigManager {
         (value.includes("{{") || value.includes("{%") || value.includes("[[["));
 
       if (!isTemplate) {
-        // Not a template - ensure it's a valid 1-based number
-        this.editor._config.reset_target_card = Math.max(
-          1,
-          parseInt(value) || 1,
-        );
+        // Not a template - check if it's a numeric value or a sync_name string
+        const numValue = parseInt(value);
+        if (!isNaN(numValue) && numValue >= 1) {
+          // Valid 1-based number
+          this.editor._config.reset_target_card = numValue;
+        } else if (typeof value === "string" && value.trim() !== "") {
+          // Non-numeric string: preserve as sync_name reference
+          this.editor._config.reset_target_card = value.trim();
+        } else {
+          // Invalid or empty: default to 1
+          this.editor._config.reset_target_card = 1;
+        }
       }
       // If it's a template, keep the raw string
     }
@@ -521,12 +528,20 @@ export class EditorConfigManager {
       };
       this.fireConfigChanged();
     } else {
-      // Parse as number
+      // Try to parse as number first
       const oneBasedIndex = parseInt(value);
       if (!isNaN(oneBasedIndex) && oneBasedIndex >= 1) {
+        // Numeric: 1-based card index
         this.editor._config = {
           ...this.editor._config,
           reset_target_card: oneBasedIndex,
+        };
+        this.fireConfigChanged();
+      } else if (typeof value === "string" && value.trim() !== "") {
+        // Non-numeric string: treat as sync_name reference
+        this.editor._config = {
+          ...this.editor._config,
+          reset_target_card: value.trim(),
         };
         this.fireConfigChanged();
       }

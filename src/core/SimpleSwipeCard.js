@@ -1157,26 +1157,50 @@ export class SimpleSwipeCard extends LitElement {
         "VISIBILITY",
         `Current card still visible, adjusted index to ${this.currentIndex}`,
       );
-    } else {
-      // Current card is no longer visible, try to stay close to current position
-      const totalVisibleCards = this.visibleCardIndices.length;
+      return;
+    }
 
-      if (this.currentIndex >= totalVisibleCards) {
-        // We were at or past the end, go to last visible card
-        this.currentIndex = totalVisibleCards - 1;
-        logDebug(
-          "VISIBILITY",
-          `Adjusted to last visible card: ${this.currentIndex}`,
-        );
-      } else {
-        // Try to maintain relative position, but don't go to first card automatically
-        this.currentIndex = Math.min(this.currentIndex, totalVisibleCards - 1);
-        this.currentIndex = Math.max(0, this.currentIndex);
-        logDebug(
-          "VISIBILITY",
-          `Adjusted to maintain relative position: ${this.currentIndex}`,
-        );
+    // Current card is no longer visible
+    const totalVisibleCards = this.visibleCardIndices.length;
+
+    // Name-aware: if state sync is active, try to find the card matching the entity's current state
+    if (this._config.state_entity && this._hass && this._config.cards) {
+      const stateEntity = this._config.state_entity;
+      const entity = this._hass.states[stateEntity];
+      if (entity && entity.state) {
+        const entityState = entity.state;
+        // Search visible cards for a sync_name match
+        for (let i = 0; i < this.visibleCardIndices.length; i++) {
+          const origIdx = this.visibleCardIndices[i];
+          const card = this._config.cards[origIdx];
+          if (card && card.sync_name && card.sync_name.trim() === entityState) {
+            this.currentIndex = i;
+            logDebug(
+              "VISIBILITY",
+              `Current card hidden, found name-matched card "${entityState}" at visible index ${i}`,
+            );
+            return;
+          }
+        }
       }
+    }
+
+    // Fallback: try to stay close to current position
+    if (this.currentIndex >= totalVisibleCards) {
+      // We were at or past the end, go to last visible card
+      this.currentIndex = totalVisibleCards - 1;
+      logDebug(
+        "VISIBILITY",
+        `Adjusted to last visible card: ${this.currentIndex}`,
+      );
+    } else {
+      // Try to maintain relative position, but don't go to first card automatically
+      this.currentIndex = Math.min(this.currentIndex, totalVisibleCards - 1);
+      this.currentIndex = Math.max(0, this.currentIndex);
+      logDebug(
+        "VISIBILITY",
+        `Adjusted to maintain relative position: ${this.currentIndex}`,
+      );
     }
   }
 

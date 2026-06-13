@@ -923,6 +923,46 @@ export const getEditorStyles = () => css`
     text-overflow: ellipsis;
   }
 
+  .sync-name-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 500;
+    background-color: var(--accent-color, #03a9f4);
+    color: var(--text-primary-color, #fff);
+    border-radius: 12px;
+    padding: 2px 6px;
+    margin-left: 6px;
+    max-width: 80px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sync-name-field {
+    margin-left: 8px;
+    flex-shrink: 0;
+  }
+
+  .sync-name-input {
+    width: 90px;
+    font-size: 12px;
+    padding: 3px 6px;
+    border: 1px solid var(--divider-color);
+    border-radius: 4px;
+    background: var(--card-background-color, var(--primary-background-color));
+    color: var(--primary-text-color);
+    outline: none;
+  }
+
+  .sync-name-input:focus {
+    border-color: var(--primary-color);
+  }
+
+  .sync-name-input::placeholder {
+    color: var(--secondary-text-color);
+    opacity: 0.6;
+  }
+
   .card-actions {
     display: flex;
     align-items: center;
