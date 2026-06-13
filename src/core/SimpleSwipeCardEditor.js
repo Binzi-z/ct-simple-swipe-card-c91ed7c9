@@ -211,6 +211,16 @@ export class SimpleSwipeCardEditor extends LitElement {
   }
 
   /**
+   * Updates a card's sync_key from the inline editor field
+   * @param {number} index - The index of the card to update
+   * @param {string} value - The new sync key (empty clears it)
+   * @private
+   */
+  _updateCardSyncKey(index, value) {
+    this.cardManagement.updateCardSyncKey(index, value);
+  }
+
+  /**
    * Safely adds a card to the configuration without triggering editor replacement
    * @param {Object} cardConfig - Card configuration to add
    * @private
@@ -271,6 +281,10 @@ export class SimpleSwipeCardEditor extends LitElement {
     }
 
     const cards = this._config.cards || [];
+    const stateEntity = this._config.state_entity;
+    const syncKeyEnabled =
+      typeof stateEntity === "string" &&
+      stateEntity.startsWith("input_select.");
 
     try {
       return html`
@@ -301,6 +315,8 @@ export class SimpleSwipeCardEditor extends LitElement {
             this._moveNestedCard.bind(this),
             this._editNestedCard.bind(this),
             this._removeNestedCard.bind(this),
+            syncKeyEnabled,
+            this._updateCardSyncKey.bind(this),
           )}
           ${renderCardPicker(
             this.hass,

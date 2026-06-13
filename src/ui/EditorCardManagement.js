@@ -118,6 +118,62 @@ export class EditorCardManagement {
   }
 
   /**
+   * Updates a top-level card's sync_key from the inline editor field.
+   * Empty/whitespace clears the key. Fires a config change WITHOUT a full
+   * re-render so the text field keeps focus while editing.
+   * @param {number} index - The card index
+   * @param {string} value - The new sync key (trimmed; empty removes it)
+   */
+  updateCardSyncKey(index, value) {
+    if (
+      !this.editor._config?.cards ||
+      index < 0 ||
+      index >= this.editor._config.cards.length
+    )
+      return;
+
+    const cards = [...this.editor._config.cards];
+    const card = { ...cards[index] };
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    if (trimmed.length > 0) {
+      card.sync_key = trimmed;
+    } else {
+      delete card.sync_key;
+    }
+    cards[index] = card;
+    this.editor._config = { ...this.editor._config, cards };
+    logDebug(
+      "EDITOR",
+      `Updated sync_key for card ${index}:`,
+      trimmed || "(cleared)",
+    );
+    this.editor.configManager.fireConfigChanged();
+    // Intentionally no requestUpdate() so the inline field keeps focus.
+  }
+
+  /**
+   * Carries a top-level card's `sync_key` across an edit when Home Assistant's
+   * native card dialog returns a config that dropped it. Our metadata is unknown
+   * to HA's editor, so it can be stripped on save; this re-attaches it.
+   * @param {Object} prevCard - The card config before the edit
+   * @param {Object} nextCard - The card config returned by the edit dialog
+   * @returns {Object} nextCard, with sync_key restored when appropriate
+   * @private
+   */
+  _preserveSyncKey(prevCard, nextCard) {
+    if (
+      prevCard &&
+      typeof prevCard.sync_key === "string" &&
+      prevCard.sync_key.trim().length > 0 &&
+      nextCard &&
+      nextCard.sync_key === undefined
+    ) {
+      return { ...nextCard, sync_key: prevCard.sync_key };
+    }
+    return nextCard;
+  }
+
+  /**
    * Moves a nested card in the list
    * @param {number} parentIndex - The index of the parent card
    * @param {number} nestedIndex - The index of the nested card
@@ -421,7 +477,10 @@ export class EditorCardManagement {
                 "Silently updating config with element changes",
               );
               const updatedCards = [...this.editor._config.cards];
-              updatedCards[index] = savedCardConfig;
+              updatedCards[index] = this._preserveSyncKey(
+                updatedCards[index],
+                savedCardConfig,
+              );
               this.editor._config = {
                 ...this.editor._config,
                 cards: updatedCards,
@@ -452,7 +511,10 @@ export class EditorCardManagement {
 
           if (!savedCardConfig) return;
           const updatedCards = [...this.editor._config.cards];
-          updatedCards[index] = savedCardConfig;
+          updatedCards[index] = this._preserveSyncKey(
+            updatedCards[index],
+            savedCardConfig,
+          );
           this.editor._config = { ...this.editor._config, cards: updatedCards };
           // Fire a BUBBLING event here, as the edit session for this card IS finished.
           this.editor.configManager.fireConfigChanged({
@@ -486,7 +548,10 @@ export class EditorCardManagement {
           saveCardConfig: async (savedCardConfig) => {
             if (!savedCardConfig) return;
             const updatedCards = [...this.editor._config.cards];
-            updatedCards[index] = savedCardConfig;
+            updatedCards[index] = this._preserveSyncKey(
+              updatedCards[index],
+              savedCardConfig,
+            );
             this.editor._config = {
               ...this.editor._config,
               cards: updatedCards,

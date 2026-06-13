@@ -3,7 +3,7 @@
  */
 
 // Version management
-const CARD_VERSION = "3.0.2";
+const CARD_VERSION = "3.1.0";
 
 // Default configuration values
 const DEFAULT_CONFIG = {
@@ -7146,6 +7146,19 @@ const getEditorStyles = () => css`
     color: var(--primary-text-color);
   }
 
+  .sync-key-row {
+    display: flex;
+    align-items: center;
+    margin: -2px 0 6px 0;
+    padding: 0 8px 6px 8px;
+  }
+
+  .sync-key-input {
+    flex-grow: 1;
+    --mdc-text-field-fill-color: transparent;
+    --text-field-padding: 0 8px;
+  }
+
   .hidden-icon {
     color: var(--error-color);
     margin-right: 8px;
@@ -7730,6 +7743,162 @@ function applyUix(element, uixConfig, elementConfig, type = "card") {
       console.warn("SimpleSwipeCard: UIX applyToElement failed:", e);
     }
   });
+}
+
+/**
+ * Pure mapping helpers for Simple Swipe Card state synchronization.
+ *
+ * These functions translate between a Home Assistant `input_select`/`input_number`
+ * entity value and a *visible* card index. They contain no DOM or hass access so
+ * that both the runtime sync (StateSynchronization) and the build-time initial
+ * positioning (CardBuilder) share one implementation, and so the logic is unit
+ * testable with plain data.
+ *
+ * Matching strategy for `input_select`:
+ *   1. Name-first: an option whose value equals a *visible* card's `sync_key`
+ *      maps directly to that physical card, regardless of position. This keeps
+ *      the mapping stable when visibility conditions hide/show cards and shift
+ *      the visible list.
+ *   2. Positional fallback: when no visible card declares a matching `sync_key`,
+ *      fall back to the legacy behavior (option position == visible position).
+ *
+ * Whenever no target can be resolved (unavailable state, option not present,
+ * index out of range), the functions return `null`, meaning "do nothing" — the
+ * caller must neither navigate nor write back, so the features never overwrite
+ * each other.
+ */
+
+/** Per-card config key holding the sync match string. */
+const SYNC_KEY = "sync_key";
+
+/**
+ * Entity states that should never drive navigation or be written back.
+ * @type {Set<string>}
+ */
+const UNAVAILABLE_STATES = new Set([
+  "unavailable",
+  "unknown",
+  "none",
+  "",
+]);
+
+/**
+ * Reads a card's trimmed sync key.
+ * @param {Array} cards - The configured cards array (config.cards)
+ * @param {number} originalIndex - Index into the full (unfiltered) cards array
+ * @returns {string|null} The non-empty trimmed sync key, or null if absent
+ */
+function getCardSyncKey(cards, originalIndex) {
+  if (!Array.isArray(cards)) return null;
+  const card = cards[originalIndex];
+  if (!card || typeof card !== "object") return null;
+  const raw = card[SYNC_KEY];
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Maps an entity value to a visible card index (entity -> card direction).
+ * @param {Object} params
+ * @param {string} params.entityType - "input_select" or "input_number"
+ * @param {string|number} params.entityValue - The entity's current state
+ * @param {Array<string>} [params.options] - input_select options (ignored for input_number)
+ * @param {Array<number>} [params.visibleCardIndices] - Visible original indices, in display order
+ * @param {Array} [params.cards] - The configured cards array (config.cards)
+ * @returns {number|null} The visible index (0-based) or null when nothing should happen
+ */
+function mapEntityValueToVisibleIndex({
+  entityType,
+  entityValue,
+  options = [],
+  visibleCardIndices = [],
+  cards = [],
+}) {
+  if (entityValue == null) return null;
+  if (typeof entityValue === "string" && UNAVAILABLE_STATES.has(entityValue)) {
+    return null;
+  }
+
+  if (entityType === "input_select") {
+    // 1. Name-first: first visible card whose sync_key matches the option wins.
+    for (let v = 0; v < visibleCardIndices.length; v++) {
+      const key = getCardSyncKey(cards, visibleCardIndices[v]);
+      if (key !== null && key === entityValue) {
+        return v;
+      }
+    }
+
+    // 2. Positional fallback (legacy behavior) when no key matched.
+    const optionIndex = options.indexOf(entityValue);
+    if (optionIndex >= 0 && optionIndex < visibleCardIndices.length) {
+      return optionIndex;
+    }
+
+    return null;
+  }
+
+  if (entityType === "input_number") {
+    const num = parseInt(entityValue, 10);
+    if (Number.isNaN(num)) return null;
+
+    // Convert from 1-based to 0-based index.
+    const cardIndex = num - 1;
+    if (cardIndex >= 0 && cardIndex < visibleCardIndices.length) {
+      return cardIndex;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * Maps a visible card index to the entity value to write (card -> entity direction).
+ * @param {Object} params
+ * @param {string} params.entityType - "input_select" or "input_number"
+ * @param {number} params.visibleIndex - Visible card index (0-based)
+ * @param {Array<string>} [params.options] - input_select options (ignored for input_number)
+ * @param {Array<number>} [params.visibleCardIndices] - Visible original indices, in display order
+ * @param {Array} [params.cards] - The configured cards array (config.cards)
+ * @returns {string|number|null} The entity value, or null when nothing should be written
+ */
+function mapVisibleIndexToEntityValue({
+  entityType,
+  visibleIndex,
+  options = [],
+  visibleCardIndices = [],
+  cards = [],
+}) {
+  if (
+    visibleIndex == null ||
+    visibleIndex < 0 ||
+    visibleIndex >= visibleCardIndices.length
+  ) {
+    return null;
+  }
+
+  if (entityType === "input_select") {
+    // Name-first: write the card's own sync_key when it is a valid option.
+    const key = getCardSyncKey(cards, visibleCardIndices[visibleIndex]);
+    if (key !== null && options.includes(key)) {
+      return key;
+    }
+
+    // Positional fallback (legacy behavior).
+    if (visibleIndex < options.length) {
+      return options[visibleIndex];
+    }
+
+    return null;
+  }
+
+  if (entityType === "input_number") {
+    // Convert from 0-based to 1-based index.
+    return visibleIndex + 1;
+  }
+
+  return null;
 }
 
 /**
@@ -8453,8 +8622,12 @@ class CardBuilder {
     };
 
     try {
-      // Create the card element
-      cardElement = await helpers.createCardElement(cardConfig);
+      // Create the card element from a sanitized clone so the child card never
+      // sees our per-card metadata (sync_key). `visibility` is intentionally
+      // left intact - Home Assistant supports it natively.
+      const elementConfig = { ...cardConfig };
+      delete elementConfig.sync_key;
+      cardElement = await helpers.createCardElement(elementConfig);
 
       // CRITICAL: Check if this build is still current after async operation
       // This prevents duplicate cards when multiple builds overlap (e.g., in Masonry layouts)
@@ -9820,41 +9993,30 @@ class CardBuilder {
       return this.card.currentIndex;
     }
 
-    // Use the same mapping logic as StateSynchronization
-    const entityValue = entity.state;
-    let targetIndex = null;
-
+    // Delegate to the shared, name-aware mapping so build-time positioning and
+    // runtime StateSynchronization stay in lockstep (single source of truth).
+    // Returns a visible index, or null when nothing should change.
+    let entityType = null;
     if (stateEntity.startsWith("input_select.")) {
-      if (
-        !entity.attributes.options ||
-        !Array.isArray(entity.attributes.options)
-      ) {
-        return this.card.currentIndex;
-      }
-
-      const options = entity.attributes.options;
-      const optionIndex = options.indexOf(entityValue);
-
-      if (
-        optionIndex !== -1 &&
-        optionIndex < this.card.visibleCardIndices.length
-      ) {
-        targetIndex = optionIndex;
-      }
+      entityType = "input_select";
     } else if (stateEntity.startsWith("input_number.")) {
-      const numValue = parseInt(entityValue);
-      if (!isNaN(numValue)) {
-        const cardIndex = numValue - 1; // Convert from 1-based to 0-based
-        if (cardIndex >= 0 && cardIndex < this.card.visibleCardIndices.length) {
-          targetIndex = cardIndex;
-        }
-      }
+      entityType = "input_number";
+    } else {
+      return this.card.currentIndex;
     }
+
+    const targetIndex = mapEntityValueToVisibleIndex({
+      entityType,
+      entityValue: entity.state,
+      options: entity.attributes?.options ?? [],
+      visibleCardIndices: this.card.visibleCardIndices,
+      cards: this.card._config.cards,
+    });
 
     if (targetIndex !== null) {
       logDebug(
         "STATE",
-        `State sync initial index determined during build: ${targetIndex} from entity state: ${entityValue}`,
+        `State sync initial index determined during build: ${targetIndex} from entity state: ${entity.state}`,
       );
       return targetIndex;
     }
@@ -10367,7 +10529,13 @@ class CardBuilder {
           return null;
         }
 
-        const cardElement = await helpers.createCardElement(cardInfo.config);
+        // Sanitized clone - strip our per-card metadata (sync_key) before
+        // handing the config to Home Assistant's card factory.
+        const carouselElementConfig = { ...cardInfo.config };
+        delete carouselElementConfig.sync_key;
+        const cardElement = await helpers.createCardElement(
+          carouselElementConfig,
+        );
 
         // CRITICAL: Check if this build is still current after async operation
         if (
@@ -10692,13 +10860,25 @@ class StateSynchronization {
       return;
     }
 
+    // Never write back when the entity is missing or unavailable - doing so
+    // would clobber a helper that is not ready and let features overwrite
+    // each other during transient states.
+    const currentEntity = this.card._hass.states[this._stateEntity];
+    if (!currentEntity || UNAVAILABLE_STATES.has(currentEntity.state)) {
+      logDebug(
+        "STATE",
+        "Skipping write-back: entity missing or unavailable:",
+        this._stateEntity,
+      );
+      return;
+    }
+
     // Convert visible index to entity value
     const entityValue = this._mapCardIndexToEntityValue(visibleIndex);
     if (entityValue === null) return;
 
     // Check if the entity state is already correct
-    const currentEntity = this.card._hass.states[this._stateEntity];
-    if (currentEntity && currentEntity.state === entityValue) {
+    if (currentEntity.state === entityValue) {
       logDebug("STATE", "Entity already at correct state:", entityValue);
       return;
     }
@@ -10869,52 +11049,14 @@ class StateSynchronization {
    * @private
    */
   _mapEntityValueToCardIndex(entityValue) {
-    if (this._entityType === "input_select") {
-      const entity = this.card._hass.states[this._stateEntity];
-      if (!entity || !entity.attributes.options) return null;
-
-      const options = entity.attributes.options;
-      const optionIndex = options.indexOf(entityValue);
-
-      if (optionIndex === -1) {
-        logDebug(
-          "STATE",
-          `Option "${entityValue}" not found in input_select options:`,
-          options,
-        );
-        return null;
-      }
-
-      // Check if this index is within visible cards range
-      if (optionIndex >= this.card.visibleCardIndices.length) {
-        logDebug(
-          "STATE",
-          `Option index ${optionIndex} exceeds visible cards count ${this.card.visibleCardIndices.length}`,
-        );
-        return null;
-      }
-
-      return optionIndex;
-    } else if (this._entityType === "input_number") {
-      const numValue = parseInt(entityValue);
-      if (isNaN(numValue)) return null;
-
-      // Convert from 1-based to 0-based index
-      const cardIndex = numValue - 1;
-
-      // Check if index is within visible cards range
-      if (cardIndex < 0 || cardIndex >= this.card.visibleCardIndices.length) {
-        logDebug(
-          "STATE",
-          `Index ${cardIndex} is outside visible cards range [0, ${this.card.visibleCardIndices.length - 1}]`,
-        );
-        return null;
-      }
-
-      return cardIndex;
-    }
-
-    return null;
+    const entity = this.card._hass?.states[this._stateEntity];
+    return mapEntityValueToVisibleIndex({
+      entityType: this._entityType,
+      entityValue,
+      options: entity?.attributes?.options ?? [],
+      visibleCardIndices: this.card.visibleCardIndices,
+      cards: this.card._config.cards,
+    });
   }
 
   /**
@@ -10924,35 +11066,14 @@ class StateSynchronization {
    * @private
    */
   _mapCardIndexToEntityValue(visibleIndex) {
-    if (
-      visibleIndex < 0 ||
-      visibleIndex >= this.card.visibleCardIndices.length
-    ) {
-      return null;
-    }
-
-    if (this._entityType === "input_select") {
-      const entity = this.card._hass.states[this._stateEntity];
-      if (!entity || !entity.attributes.options) return null;
-
-      const options = entity.attributes.options;
-
-      // Check if we have enough options
-      if (visibleIndex >= options.length) {
-        logDebug(
-          "STATE",
-          `Card index ${visibleIndex} exceeds input_select options count ${options.length}`,
-        );
-        return null;
-      }
-
-      return options[visibleIndex];
-    } else if (this._entityType === "input_number") {
-      // Convert from 0-based to 1-based index
-      return visibleIndex + 1;
-    }
-
-    return null;
+    const entity = this.card._hass?.states[this._stateEntity];
+    return mapVisibleIndexToEntityValue({
+      entityType: this._entityType,
+      visibleIndex,
+      options: entity?.attributes?.options ?? [],
+      visibleCardIndices: this.card.visibleCardIndices,
+      cards: this.card._config.cards,
+    });
   }
 
   /**
@@ -18532,6 +18653,62 @@ class EditorCardManagement {
   }
 
   /**
+   * Updates a top-level card's sync_key from the inline editor field.
+   * Empty/whitespace clears the key. Fires a config change WITHOUT a full
+   * re-render so the text field keeps focus while editing.
+   * @param {number} index - The card index
+   * @param {string} value - The new sync key (trimmed; empty removes it)
+   */
+  updateCardSyncKey(index, value) {
+    if (
+      !this.editor._config?.cards ||
+      index < 0 ||
+      index >= this.editor._config.cards.length
+    )
+      return;
+
+    const cards = [...this.editor._config.cards];
+    const card = { ...cards[index] };
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    if (trimmed.length > 0) {
+      card.sync_key = trimmed;
+    } else {
+      delete card.sync_key;
+    }
+    cards[index] = card;
+    this.editor._config = { ...this.editor._config, cards };
+    logDebug(
+      "EDITOR",
+      `Updated sync_key for card ${index}:`,
+      trimmed || "(cleared)",
+    );
+    this.editor.configManager.fireConfigChanged();
+    // Intentionally no requestUpdate() so the inline field keeps focus.
+  }
+
+  /**
+   * Carries a top-level card's `sync_key` across an edit when Home Assistant's
+   * native card dialog returns a config that dropped it. Our metadata is unknown
+   * to HA's editor, so it can be stripped on save; this re-attaches it.
+   * @param {Object} prevCard - The card config before the edit
+   * @param {Object} nextCard - The card config returned by the edit dialog
+   * @returns {Object} nextCard, with sync_key restored when appropriate
+   * @private
+   */
+  _preserveSyncKey(prevCard, nextCard) {
+    if (
+      prevCard &&
+      typeof prevCard.sync_key === "string" &&
+      prevCard.sync_key.trim().length > 0 &&
+      nextCard &&
+      nextCard.sync_key === undefined
+    ) {
+      return { ...nextCard, sync_key: prevCard.sync_key };
+    }
+    return nextCard;
+  }
+
+  /**
    * Moves a nested card in the list
    * @param {number} parentIndex - The index of the parent card
    * @param {number} nestedIndex - The index of the nested card
@@ -18835,7 +19012,10 @@ class EditorCardManagement {
                 "Silently updating config with element changes",
               );
               const updatedCards = [...this.editor._config.cards];
-              updatedCards[index] = savedCardConfig;
+              updatedCards[index] = this._preserveSyncKey(
+                updatedCards[index],
+                savedCardConfig,
+              );
               this.editor._config = {
                 ...this.editor._config,
                 cards: updatedCards,
@@ -18866,7 +19046,10 @@ class EditorCardManagement {
 
           if (!savedCardConfig) return;
           const updatedCards = [...this.editor._config.cards];
-          updatedCards[index] = savedCardConfig;
+          updatedCards[index] = this._preserveSyncKey(
+            updatedCards[index],
+            savedCardConfig,
+          );
           this.editor._config = { ...this.editor._config, cards: updatedCards };
           // Fire a BUBBLING event here, as the edit session for this card IS finished.
           this.editor.configManager.fireConfigChanged({
@@ -18900,7 +19083,10 @@ class EditorCardManagement {
           saveCardConfig: async (savedCardConfig) => {
             if (!savedCardConfig) return;
             const updatedCards = [...this.editor._config.cards];
-            updatedCards[index] = savedCardConfig;
+            updatedCards[index] = this._preserveSyncKey(
+              updatedCards[index],
+              savedCardConfig,
+            );
             this.editor._config = {
               ...this.editor._config,
               cards: updatedCards,
@@ -21107,6 +21293,8 @@ function renderCardsSection(
   moveNestedCard,
   editNestedCard,
   removeNestedCard,
+  syncKeyEnabled,
+  updateCardSyncKey,
 ) {
   return html`
     <div class="section cards-section">
@@ -21134,6 +21322,8 @@ function renderCardsSection(
                 moveNestedCard,
                 editNestedCard,
                 removeNestedCard,
+                syncKeyEnabled,
+                updateCardSyncKey,
               ),
             )}
       </div>
@@ -21157,6 +21347,8 @@ function renderCardsSection(
  * @param {Function} moveNestedCard - Move nested card handler
  * @param {Function} editNestedCard - Edit nested card handler
  * @param {Function} removeNestedCard - Remove nested card handler
+ * @param {boolean} syncKeyEnabled - Whether the inline sync_key field is shown
+ * @param {Function} updateCardSyncKey - Handler to update a card's sync_key
  * @returns {TemplateResult} The card row template
  */
 function renderCardRow(
@@ -21174,6 +21366,8 @@ function renderCardRow(
   moveNestedCard,
   editNestedCard,
   removeNestedCard,
+  syncKeyEnabled,
+  updateCardSyncKey,
 ) {
   const descriptor = getCardDescriptor(card);
   const hasNested = hasNestedCards(card);
@@ -21229,6 +21423,20 @@ function renderCardRow(
         ></ha-icon-button>
       </div>
     </div>
+    ${syncKeyEnabled
+      ? html`
+          <div class="sync-key-row">
+            <ha-textfield
+              class="sync-key-input"
+              label="Sync name"
+              .value=${card.sync_key || ""}
+              helper="Matches an input_select option (overrides position)"
+              helperPersistent
+              @change=${(e) => updateCardSyncKey(index, e.target.value)}
+            ></ha-textfield>
+          </div>
+        `
+      : ""}
     ${hasNested
       ? renderNestedCards(
           nestedCards,
@@ -21580,6 +21788,16 @@ class SimpleSwipeCardEditor extends LitElement {
   }
 
   /**
+   * Updates a card's sync_key from the inline editor field
+   * @param {number} index - The index of the card to update
+   * @param {string} value - The new sync key (empty clears it)
+   * @private
+   */
+  _updateCardSyncKey(index, value) {
+    this.cardManagement.updateCardSyncKey(index, value);
+  }
+
+  /**
    * Safely adds a card to the configuration without triggering editor replacement
    * @param {Object} cardConfig - Card configuration to add
    * @private
@@ -21640,6 +21858,10 @@ class SimpleSwipeCardEditor extends LitElement {
     }
 
     const cards = this._config.cards || [];
+    const stateEntity = this._config.state_entity;
+    const syncKeyEnabled =
+      typeof stateEntity === "string" &&
+      stateEntity.startsWith("input_select.");
 
     try {
       return html`
@@ -21670,6 +21892,8 @@ class SimpleSwipeCardEditor extends LitElement {
             this._moveNestedCard.bind(this),
             this._editNestedCard.bind(this),
             this._removeNestedCard.bind(this),
+            syncKeyEnabled,
+            this._updateCardSyncKey.bind(this),
           )}
           ${renderCardPicker(
             this.hass,
@@ -21955,3 +22179,4 @@ window.addEventListener(
 );
 
 export { SimpleSwipeCard, SimpleSwipeCardEditor };
+//# sourceMappingURL=simple-swipe-card.js.map

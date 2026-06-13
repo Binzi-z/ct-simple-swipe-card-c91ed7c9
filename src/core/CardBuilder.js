@@ -12,6 +12,7 @@ import {
 import { getStyles } from "../ui/Styles.js";
 import { handleEditClick } from "../utils/EventHelpers.js";
 import { applyUix } from "./UixIntegration.js";
+import { mapEntityValueToVisibleIndex } from "../features/StateMapping.js";
 
 /**
  * Card builder class for managing card creation and layout
@@ -729,8 +730,12 @@ export class CardBuilder {
     };
 
     try {
-      // Create the card element
-      cardElement = await helpers.createCardElement(cardConfig);
+      // Create the card element from a sanitized clone so the child card never
+      // sees our per-card metadata (sync_key). `visibility` is intentionally
+      // left intact - Home Assistant supports it natively.
+      const elementConfig = { ...cardConfig };
+      delete elementConfig.sync_key;
+      cardElement = await helpers.createCardElement(elementConfig);
 
       // CRITICAL: Check if this build is still current after async operation
       // This prevents duplicate cards when multiple builds overlap (e.g., in Masonry layouts)
@@ -2096,41 +2101,30 @@ export class CardBuilder {
       return this.card.currentIndex;
     }
 
-    // Use the same mapping logic as StateSynchronization
-    const entityValue = entity.state;
-    let targetIndex = null;
-
+    // Delegate to the shared, name-aware mapping so build-time positioning and
+    // runtime StateSynchronization stay in lockstep (single source of truth).
+    // Returns a visible index, or null when nothing should change.
+    let entityType = null;
     if (stateEntity.startsWith("input_select.")) {
-      if (
-        !entity.attributes.options ||
-        !Array.isArray(entity.attributes.options)
-      ) {
-        return this.card.currentIndex;
-      }
-
-      const options = entity.attributes.options;
-      const optionIndex = options.indexOf(entityValue);
-
-      if (
-        optionIndex !== -1 &&
-        optionIndex < this.card.visibleCardIndices.length
-      ) {
-        targetIndex = optionIndex;
-      }
+      entityType = "input_select";
     } else if (stateEntity.startsWith("input_number.")) {
-      const numValue = parseInt(entityValue);
-      if (!isNaN(numValue)) {
-        const cardIndex = numValue - 1; // Convert from 1-based to 0-based
-        if (cardIndex >= 0 && cardIndex < this.card.visibleCardIndices.length) {
-          targetIndex = cardIndex;
-        }
-      }
+      entityType = "input_number";
+    } else {
+      return this.card.currentIndex;
     }
+
+    const targetIndex = mapEntityValueToVisibleIndex({
+      entityType,
+      entityValue: entity.state,
+      options: entity.attributes?.options ?? [],
+      visibleCardIndices: this.card.visibleCardIndices,
+      cards: this.card._config.cards,
+    });
 
     if (targetIndex !== null) {
       logDebug(
         "STATE",
-        `State sync initial index determined during build: ${targetIndex} from entity state: ${entityValue}`,
+        `State sync initial index determined during build: ${targetIndex} from entity state: ${entity.state}`,
       );
       return targetIndex;
     }
@@ -2643,7 +2637,13 @@ export class CardBuilder {
           return null;
         }
 
-        const cardElement = await helpers.createCardElement(cardInfo.config);
+        // Sanitized clone - strip our per-card metadata (sync_key) before
+        // handing the config to Home Assistant's card factory.
+        const carouselElementConfig = { ...cardInfo.config };
+        delete carouselElementConfig.sync_key;
+        const cardElement = await helpers.createCardElement(
+          carouselElementConfig,
+        );
 
         // CRITICAL: Check if this build is still current after async operation
         if (

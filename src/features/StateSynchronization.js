@@ -4,6 +4,11 @@
  */
 
 import { logDebug } from "../utils/Debug.js";
+import {
+  mapEntityValueToVisibleIndex,
+  mapVisibleIndexToEntityValue,
+  UNAVAILABLE_STATES,
+} from "./StateMapping.js";
 
 /**
  * State synchronization manager class
@@ -93,13 +98,25 @@ export class StateSynchronization {
       return;
     }
 
+    // Never write back when the entity is missing or unavailable - doing so
+    // would clobber a helper that is not ready and let features overwrite
+    // each other during transient states.
+    const currentEntity = this.card._hass.states[this._stateEntity];
+    if (!currentEntity || UNAVAILABLE_STATES.has(currentEntity.state)) {
+      logDebug(
+        "STATE",
+        "Skipping write-back: entity missing or unavailable:",
+        this._stateEntity,
+      );
+      return;
+    }
+
     // Convert visible index to entity value
     const entityValue = this._mapCardIndexToEntityValue(visibleIndex);
     if (entityValue === null) return;
 
     // Check if the entity state is already correct
-    const currentEntity = this.card._hass.states[this._stateEntity];
-    if (currentEntity && currentEntity.state === entityValue) {
+    if (currentEntity.state === entityValue) {
       logDebug("STATE", "Entity already at correct state:", entityValue);
       return;
     }
@@ -270,52 +287,14 @@ export class StateSynchronization {
    * @private
    */
   _mapEntityValueToCardIndex(entityValue) {
-    if (this._entityType === "input_select") {
-      const entity = this.card._hass.states[this._stateEntity];
-      if (!entity || !entity.attributes.options) return null;
-
-      const options = entity.attributes.options;
-      const optionIndex = options.indexOf(entityValue);
-
-      if (optionIndex === -1) {
-        logDebug(
-          "STATE",
-          `Option "${entityValue}" not found in input_select options:`,
-          options,
-        );
-        return null;
-      }
-
-      // Check if this index is within visible cards range
-      if (optionIndex >= this.card.visibleCardIndices.length) {
-        logDebug(
-          "STATE",
-          `Option index ${optionIndex} exceeds visible cards count ${this.card.visibleCardIndices.length}`,
-        );
-        return null;
-      }
-
-      return optionIndex;
-    } else if (this._entityType === "input_number") {
-      const numValue = parseInt(entityValue);
-      if (isNaN(numValue)) return null;
-
-      // Convert from 1-based to 0-based index
-      const cardIndex = numValue - 1;
-
-      // Check if index is within visible cards range
-      if (cardIndex < 0 || cardIndex >= this.card.visibleCardIndices.length) {
-        logDebug(
-          "STATE",
-          `Index ${cardIndex} is outside visible cards range [0, ${this.card.visibleCardIndices.length - 1}]`,
-        );
-        return null;
-      }
-
-      return cardIndex;
-    }
-
-    return null;
+    const entity = this.card._hass?.states[this._stateEntity];
+    return mapEntityValueToVisibleIndex({
+      entityType: this._entityType,
+      entityValue,
+      options: entity?.attributes?.options ?? [],
+      visibleCardIndices: this.card.visibleCardIndices,
+      cards: this.card._config.cards,
+    });
   }
 
   /**
@@ -325,35 +304,14 @@ export class StateSynchronization {
    * @private
    */
   _mapCardIndexToEntityValue(visibleIndex) {
-    if (
-      visibleIndex < 0 ||
-      visibleIndex >= this.card.visibleCardIndices.length
-    ) {
-      return null;
-    }
-
-    if (this._entityType === "input_select") {
-      const entity = this.card._hass.states[this._stateEntity];
-      if (!entity || !entity.attributes.options) return null;
-
-      const options = entity.attributes.options;
-
-      // Check if we have enough options
-      if (visibleIndex >= options.length) {
-        logDebug(
-          "STATE",
-          `Card index ${visibleIndex} exceeds input_select options count ${options.length}`,
-        );
-        return null;
-      }
-
-      return options[visibleIndex];
-    } else if (this._entityType === "input_number") {
-      // Convert from 0-based to 1-based index
-      return visibleIndex + 1;
-    }
-
-    return null;
+    const entity = this.card._hass?.states[this._stateEntity];
+    return mapVisibleIndexToEntityValue({
+      entityType: this._entityType,
+      visibleIndex,
+      options: entity?.attributes?.options ?? [],
+      visibleCardIndices: this.card.visibleCardIndices,
+      cards: this.card._config.cards,
+    });
   }
 
   /**

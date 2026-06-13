@@ -938,6 +938,19 @@ export const getEditorStyles = () => css`
     color: var(--primary-text-color);
   }
 
+  .sync-key-row {
+    display: flex;
+    align-items: center;
+    margin: -2px 0 6px 0;
+    padding: 0 8px 6px 8px;
+  }
+
+  .sync-key-input {
+    flex-grow: 1;
+    --mdc-text-field-fill-color: transparent;
+    --text-field-padding: 0 8px;
+  }
+
   .hidden-icon {
     color: var(--error-color);
     margin-right: 8px;

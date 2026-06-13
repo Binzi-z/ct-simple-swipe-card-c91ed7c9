@@ -1170,6 +1170,8 @@ export function renderCardsSection(
   moveNestedCard,
   editNestedCard,
   removeNestedCard,
+  syncKeyEnabled,
+  updateCardSyncKey,
 ) {
   return html`
     <div class="section cards-section">
@@ -1197,6 +1199,8 @@ export function renderCardsSection(
                 moveNestedCard,
                 editNestedCard,
                 removeNestedCard,
+                syncKeyEnabled,
+                updateCardSyncKey,
               ),
             )}
       </div>
@@ -1220,6 +1224,8 @@ export function renderCardsSection(
  * @param {Function} moveNestedCard - Move nested card handler
  * @param {Function} editNestedCard - Edit nested card handler
  * @param {Function} removeNestedCard - Remove nested card handler
+ * @param {boolean} syncKeyEnabled - Whether the inline sync_key field is shown
+ * @param {Function} updateCardSyncKey - Handler to update a card's sync_key
  * @returns {TemplateResult} The card row template
  */
 function renderCardRow(
@@ -1237,6 +1243,8 @@ function renderCardRow(
   moveNestedCard,
   editNestedCard,
   removeNestedCard,
+  syncKeyEnabled,
+  updateCardSyncKey,
 ) {
   const descriptor = getCardDescriptor(card);
   const hasNested = hasNestedCards(card);
@@ -1292,6 +1300,20 @@ function renderCardRow(
         ></ha-icon-button>
       </div>
     </div>
+    ${syncKeyEnabled
+      ? html`
+          <div class="sync-key-row">
+            <ha-textfield
+              class="sync-key-input"
+              label="Sync name"
+              .value=${card.sync_key || ""}
+              helper="Matches an input_select option (overrides position)"
+              helperPersistent
+              @change=${(e) => updateCardSyncKey(index, e.target.value)}
+            ></ha-textfield>
+          </div>
+        `
+      : ""}
     ${hasNested
       ? renderNestedCards(
           nestedCards,
